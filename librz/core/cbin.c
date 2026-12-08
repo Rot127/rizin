@@ -1010,6 +1010,10 @@ static bool io_create_mem_map(RzIO *io, RZ_NULLABLE RzCoreFile *cf, RzBinMap *ma
 	if (!iomap->user) {
 		iomap->user = rz_core_io_map_info_new(cf, map->perm);
 	}
+	if (map->phys_addr.is_valid && !UT64_ADD_OVFCHK(map->phys_addr.addr, map->psize)) {
+		rz_io_map_set_phys_addr(iomap, map->phys_addr.addr + map->psize,
+			map->phys_addr.flags, map->phys_addr.meta);
+	}
 	return true;
 }
 
@@ -1081,6 +1085,9 @@ static void add_map(RzCore *core, RZ_NULLABLE RzCoreFile *cf, RzBinFile *bf, RzB
 		iomap->user = rz_core_io_map_info_new(cf, perm);
 		free(iomap->name);
 		iomap->name = map_name;
+		if (map->phys_addr.is_valid) {
+			rz_io_phys_addr_copy(&iomap->phys_addr, &map->phys_addr);
+		}
 		if (cf) {
 			rz_pvector_push(&cf->maps, iomap);
 		}
@@ -2679,6 +2686,15 @@ static void sections_print_json(RzCore *core, PJ *pj, RzBinObject *o, RzBinSecti
 	}
 	pj_kn(pj, "paddr", section->paddr);
 	pj_kn(pj, "vaddr", addr);
+	if (section->phys_addr.is_valid) {
+		pj_kn(pj, "phys_addr", section->phys_addr.addr);
+		if (section->phys_addr.flags) {
+			pj_kn(pj, "phys_flags", section->phys_addr.flags);
+		}
+		if (section->phys_addr.meta) {
+			pj_ks(pj, "phys_meta", section->phys_addr.meta);
+		}
+	}
 	if (section->align > 1) {
 		pj_kn(pj, "align", section->align);
 	}
@@ -2694,7 +2710,7 @@ static void sections_print_json(RzCore *core, PJ *pj, RzBinObject *o, RzBinSecti
 	pj_end(pj);
 }
 
-static bool sections_print_table(RzCore *core, RzTable *t, RzBinObject *o, RzBinSection *section, RzList /*<char *>*/ *hashes) {
+static bool sections_print_table(RzCore *core, RzTable *t, RzBinObject *o, RzBinSection *section, RzList /*<char *>*/ *hashes, bool print_phys_addr) {
 	ut64 addr = get_section_addr(core, o, section);
 	char perms[5];
 	section_perms_str(perms, section->perm);
@@ -2717,7 +2733,12 @@ static bool sections_print_table(RzCore *core, RzTable *t, RzBinObject *o, RzBin
 		section_name = rz_str_newf("%s.%s", core->bin->prefix, section_name);
 	}
 
-	rz_table_add_rowf(t, "XxXxxss", section->paddr, section->size, addr, section->vsize, section->align, perms, section_name);
+	if (print_phys_addr) {
+		ut64 phys_addr = section->phys_addr.is_valid ? section->phys_addr.addr : UT64_MAX;
+		rz_table_add_rowf(t, "XxXxXxss", section->paddr, section->size, addr, section->vsize, phys_addr, section->align, perms, section_name);
+	} else {
+		rz_table_add_rowf(t, "XxXxxss", section->paddr, section->size, addr, section->vsize, section->align, perms, section_name);
+	}
 	if (!section->is_segment) {
 		rz_table_add_row_columnsf(t, "ss", section_type, section_flags_str);
 	}
@@ -2804,7 +2825,7 @@ RZ_API bool rz_core_bin_sections_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBin
 			sections_print_json(core, state->d.pj, o, section, hashes);
 			break;
 		case RZ_OUTPUT_MODE_TABLE:
-			res &= sections_print_table(core, state->d.t, o, section, hashes);
+			res &= sections_print_table(core, state->d.t, o, section, hashes, false);
 			break;
 		default:
 			rz_warn_if_reached();
@@ -2938,9 +2959,22 @@ RZ_API bool rz_core_bin_segments_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBin
 	RzBinSection *segment;
 	RzListIter *iter;
 	char *hashname;
+	void **it;
+	bool has_phys_addr = false;
+	rz_pvector_foreach (segments, it) {
+		segment = *it;
+		if (segment->phys_addr.is_valid) {
+			has_phys_addr = true;
+			break;
+		}
+	}
 
 	rz_cmd_state_output_array_start(state);
-	rz_cmd_state_output_set_columnsf(state, "XxXxxss", "paddr", "size", "vaddr", "vsize", "align", "perm", "name");
+	if (has_phys_addr) {
+		rz_cmd_state_output_set_columnsf(state, "XxXxXxss", "paddr", "size", "vaddr", "vsize", "phys_addr", "align", "perm", "name");
+	} else {
+		rz_cmd_state_output_set_columnsf(state, "XxXxxss", "paddr", "size", "vaddr", "vsize", "align", "perm", "name");
+	}
 
 	rz_list_foreach (hashes, iter, hashname) {
 		const RzHashPlugin *msg_plugin = rz_hash_plugin_by_name(core->hash, hashname);
@@ -2949,7 +2983,6 @@ RZ_API bool rz_core_bin_segments_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBin
 		}
 	}
 
-	void **it;
 	rz_pvector_foreach (segments, it) {
 		segment = *it;
 		if (filter && filter->offset != UT64_MAX) {
@@ -2966,7 +2999,7 @@ RZ_API bool rz_core_bin_segments_print(RZ_NONNULL RzCore *core, RZ_NONNULL RzBin
 			sections_print_json(core, state->d.pj, o, segment, hashes);
 			break;
 		case RZ_OUTPUT_MODE_TABLE:
-			sections_print_table(core, state->d.t, o, segment, hashes);
+			sections_print_table(core, state->d.t, o, segment, hashes, has_phys_addr);
 			break;
 		default:
 			rz_warn_if_reached();

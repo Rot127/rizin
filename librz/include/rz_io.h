@@ -144,6 +144,37 @@ typedef struct rz_io_plugin_t {
 	bool (*download_file)(RzIO *io, RzIODesc *fd, const char *remote, const char *local);
 } RzIOPlugin;
 
+/**
+ * \brief Hardware / MMU physical address descriptor with optional metadata.
+ *
+ * Unlike \c RzIOMap.delta or \c RzBinMap.paddr (which represent binary file offsets),
+ * this struct describes a target machine / MMU physical address.
+ * Zero-initialized instances have \c is_valid == false, keeping RZ_NEW0() safe
+ * while permitting physical address 0x0.
+ */
+typedef struct rz_io_phys_addr_t {
+	ut64 addr; ///< Pure physical byte address (without attribute bits mixed in)
+	ut64 flags; ///< Optional hardware/MMU attribute bits (cacheability, page/PAS flags, etc.)
+	RZ_OWN RZ_NULLABLE char *meta; ///< Optional domain/co-processor tag (e.g. "adsp", "region_a")
+	bool is_valid; ///< True when a physical address is set (false on RZ_NEW0())
+} RzIOPhysAddr;
+
+typedef enum rz_io_addr_type_t {
+	RZ_IO_ADDR_TYPE_VIRT = 0, ///< Virtual address (RzIOMap.itv)
+	RZ_IO_ADDR_TYPE_PHYS, ///< Hardware / MMU physical address (RzIOMap.phys_addr)
+	RZ_IO_ADDR_TYPE_FILE, ///< Backing file / descriptor offset (RzIOMap.delta)
+} RzIOAddrType;
+
+typedef struct rz_io_addr_conv_t {
+	ut64 addr; ///< Converted address in the target address type
+	ut32 map_id; ///< Matching RzIOMap id
+	int fd; ///< Backing RzIODesc fd
+	RZ_OWN RZ_NULLABLE char *map_name; ///< Matching RzIOMap name
+	RZ_OWN RZ_NULLABLE char *file; ///< Backing disk path (desc->name) or unique descriptor URI
+	RZ_OWN RZ_NULLABLE char *uri; ///< Backing descriptor URI (desc->uri)
+	RzIOPhysAddr phys_addr; ///< Associated physical address at the matched offset, if valid
+} RzIOAddrConv;
+
 typedef struct rz_io_map_t {
 	int fd;
 	int perm;
@@ -151,6 +182,7 @@ typedef struct rz_io_map_t {
 	RzInterval itv;
 	ut64 delta; // paddr = itv.addr + delta
 	RZ_NULLABLE char *name;
+	RzIOPhysAddr phys_addr;
 
 	/**
 	 * @brief Uninterpreted data to be injected from outside
@@ -294,6 +326,7 @@ RZ_API void rz_io_map_init(RzIO *io);
 RZ_API bool rz_io_map_remap(RzIO *io, ut32 id, ut64 addr);
 RZ_API bool rz_io_map_remap_fd(RzIO *io, int fd, ut64 addr);
 RZ_API ut64 rz_io_map_location(RzIO *io, ut64 size);
+RZ_API bool rz_io_map_eq(RZ_NONNULL const RzIOMap *a, RZ_NONNULL const RzIOMap *b);
 RZ_API bool rz_io_map_exists(RzIO *io, RzIOMap *map);
 RZ_API bool rz_io_map_exists_for_id(RzIO *io, ut32 id);
 RZ_API RzIOMap *rz_io_map_resolve(RzIO *io, ut32 id);
@@ -327,6 +360,20 @@ RZ_API ut64 rz_io_map_next_address(RzIO *io, ut64 addr);
 
 RZ_API ut64 rz_io_p2v(RzIO *io, ut64 pa);
 RZ_API ut64 rz_io_v2p(RzIO *io, ut64 va);
+
+// io_addr.c
+RZ_API void rz_io_phys_addr_fini(RZ_NULLABLE RzIOPhysAddr *pa);
+RZ_API void rz_io_phys_addr_copy(RZ_NONNULL RzIOPhysAddr *dst, RZ_NONNULL const RzIOPhysAddr *src);
+RZ_API void rz_io_phys_addr_set(RZ_NONNULL RzIOPhysAddr *pa, ut64 addr, ut64 flags, RZ_NULLABLE const char *meta);
+RZ_API bool rz_io_phys_addr_eq(RZ_NONNULL const RzIOPhysAddr *a, RZ_NONNULL const RzIOPhysAddr *b);
+RZ_API void rz_io_map_set_phys_addr(RZ_NONNULL RzIOMap *map, ut64 addr, ut64 flags, RZ_NULLABLE const char *meta);
+RZ_API void rz_io_map_clear_phys_addr(RZ_NONNULL RzIOMap *map);
+RZ_API void rz_io_addr_conv_free(RZ_NULLABLE RzIOAddrConv *conv);
+RZ_API bool rz_io_has_phys_addr(RZ_NONNULL RzIO *io);
+RZ_API RZ_OWN RzPVector /*<RzIOAddrConv *>*/ *rz_io_addr_convert_all(
+	RZ_NONNULL RzIO *io, RzIOAddrType from, RzIOAddrType to, ut64 addr, int fd);
+RZ_API bool rz_io_addr_convert(
+	RZ_NONNULL RzIO *io, RzIOAddrType from, RzIOAddrType to, ut64 addr, int fd, RZ_OUT RZ_NONNULL ut64 *out);
 
 // io.c
 RZ_API RzIO *rz_io_new(void);

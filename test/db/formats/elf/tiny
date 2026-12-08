@@ -68,10 +68,10 @@ WARNING: Failed to read chunk of size 0x101 at 0x10020 from io.
 -- 1 --
  1 fd: 3 +0x00000000 0x00010000 * 0x0002001f r-- fmap.LOAD0
 -- 2 --
-     paddr    size      vaddr   vsize      align perm name  
-------------------------------------------------------------
-0x00000000 0x10020 0x00010000 0x10020 0xc0312ab3 -r-- LOAD0
-0x00000000    0x2d 0x00010000    0x2d        0x0 -rw- ehdr
+     paddr    size      vaddr   vsize  phys_addr      align perm name  
+-----------------------------------------------------------------------
+0x00000000 0x10020 0x00010000 0x10020 0x00030002 0xc0312ab3 -r-- LOAD0
+0x00000000    0x2d 0x00010000    0x2d ----------        0x0 -rw- ehdr
 -- 3 --
 VERBOSE: Address not mapped or not executable at 0x10020.
 -- 4 --
