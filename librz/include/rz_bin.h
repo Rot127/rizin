@@ -606,6 +606,7 @@ typedef void (*RzBinSymbollCallback)(RzBinObject *obj, void *symbol);
  */
 typedef struct rz_bin_virtual_file_t {
 	RZ_OWN RZ_NONNULL char *name;
+	RZ_OWN RZ_NULLABLE char *path; ///< Optional backing file path on disk (e.g. multi-file firmware parts)
 	RZ_NONNULL RzBuffer *buf;
 	bool buf_owned; ///< whether buf is owned and freed by this RzBinVirtualFile
 } RzBinVirtualFile;
@@ -629,6 +630,7 @@ typedef struct rz_bin_map_t {
 	 * If NULL, the mapping will simply be taken from the raw file.
 	 */
 	RZ_NULLABLE char *vfile_name;
+	RzIOPhysAddr phys_addr; ///< Optional hardware / MMU physical address for this mapping
 } RzBinMap;
 
 #define RZ_BIN_MAX_HANDLED_LAYOUT_SIZE (1024 * 1024 * 2)
@@ -653,6 +655,7 @@ typedef struct rz_bin_section_t {
 	 * Note: This is not related to the physical addresses an MMU would manage!
 	 */
 	ut64 paddr;
+	RzIOPhysAddr phys_addr; ///< Optional hardware / MMU physical address for this section or segment
 	ut32 perm;
 	ut64 align;
 	// per section platform info

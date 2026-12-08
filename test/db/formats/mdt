@@ -208,18 +208,18 @@ mdt_segments:
 0x0000022c  0x15c 0xc00c922c  0x15c   0x0 ---- load-test.b04.rela.text      
 0x000000bc  0x170 0xc00c90bc  0x170   0x0 ---- load-test.b04.symtab         
 ======== Segments ========
-     paddr    size      vaddr   vsize    align perm name                
-------------------------------------------------------------------------
-0x00000000   0x1d4 0x00000000     0x0      0x0 ---- load-test.b00
-0x89200000  0x1c18 0x89200000  0x2000   0x1000 ---- load-test.b01
-0x87400000 0x30000 0xfe000000 0xaf000 0x100000 -r-x load-test.b02
-0x00001000  0x3ec0 0x00550000  0x3ec0   0x1000 -rwx load-test.b03.LOAD0
-0x00005000  0x7764 0x00554000  0x7764   0x1000 -r-x load-test.b03.LOAD1
-0x0000d000  0x10a8 0x0055c000  0x1f04   0x1000 -rw- load-test.b03.LOAD2
-0x00000000    0x34 0x00550000    0x34      0x0 -rw- load-test.b03.ehdr
-0x874af000 0x12160 0x00550000 0x1a000   0x1000 -r-x load-test.b03
-0x00000000    0x34 0xc00c9000    0x34      0x0 -rw- load-test.b04.ehdr
-0x874c9000   0x5b4 0xc00c9000  0x1000   0x1000 -r-x load-test.b04
+     paddr    size      vaddr   vsize  phys_addr    align perm name                
+-----------------------------------------------------------------------------------
+0x00000000   0x1d4 0x00000000     0x0 0x00000000      0x0 ---- load-test.b00
+0x00000000  0x1c18 0x89200000  0x2000 0x89200000   0x1000 ---- load-test.b01
+0x00000000 0x30000 0xfe000000 0xaf000 0x87400000 0x100000 -r-x load-test.b02
+0x00001000  0x3ec0 0x00550000  0x3ec0 0x874af000   0x1000 -rwx load-test.b03.LOAD0
+0x00005000  0x7764 0x00554000  0x7764 0x874b3000   0x1000 -r-x load-test.b03.LOAD1
+0x0000d000  0x10a8 0x0055c000  0x1f04 0x874bb000   0x1000 -rw- load-test.b03.LOAD2
+0x00000000    0x34 0x00550000    0x34 0x874af000      0x0 -rw- load-test.b03.ehdr
+0x00000000 0x12160 0x00550000 0x1a000 0x874af000   0x1000 -r-x load-test.b03
+0x00000000    0x34 0xc00c9000    0x34 0x874c9000      0x0 -rw- load-test.b04.ehdr
+0x00000000   0x5b4 0xc00c9000  0x1000 0x874c9000   0x1000 -r-x load-test.b04
 ---
      vaddr      paddr     hvaddr      haddr type 
 -------------------------------------------------
@@ -351,5 +351,49 @@ offset - 0 1 2 3 4 5
 /   immext(##segment.load_test.b04)
 \   R0 = ##loc.test_sym
 /   immext(##segment.load_test.b04)
+EOF
+RUN
+
+NAME=mdt address conversion (%a)
+FILE=bins/mdt/bin-mdt/load-test.mdt
+CMDS=<<EOF
+s 0xfe000100
+%a virt phys
+%a virt file
+%a phys virt 0x87400100
+%a phys file 0x87400100
+%a file virt 0x100
+%a file virt 0x100 7
+%a file phys 0x100 7
+%a virt phys 0xfe030000
+%a virt file 0xfe030000
+%a virt phys 0x00550100
+%a virt phys 0xc00c9034
+%aj virt phys 0xfe000100
+%at virt phys 0xfe000100
+%aq virt phys 0xfe000100
+%v $?
+iSSj~{[2]}
+EOF
+EXPECT=<<EOF
+0x87400100 flags:0x8
+0x00000100 fd:7 bins/mdt/bin-mdt/load-test.b02
+0xfe000100
+0x00000100 fd:7 bins/mdt/bin-mdt/load-test.b02
+0xc00c9100 map:13 fd:11 vmap.load-test.b04..symtab
+0xfe000100 map:4 fd:7 vmap.load-test.b02
+0x89200100 map:2 fd:5 vmap.load-test.b01
+0xfe000100
+0x87400100 flags:0x8
+0x87430000 flags:0x8
+0x874af100 flags:0x8
+0x874c9034 flags:0x8
+[{"addr":2269118720,"from":"virt","to":"phys","map":4,"map_name":"vmap.load-test.b02","fd":7,"file":"bins/mdt/bin-mdt/load-test.b02","uri":"vfile://0/load-test.b02","phys_addr":2269118720,"phys_flags":8}]
+      addr map fd name               file                           phys_flags 
+-------------------------------------------------------------------------------
+0x87400100   4  7 vmap.load-test.b02 bins/mdt/bin-mdt/load-test.b02        0x8
+0x87400100
+0x87400100
+{"name":"load-test.b02","size":196608,"vsize":716800,"perm":"-r-x","paddr":0,"vaddr":4261412864,"phys_addr":2269118464,"phys_flags":8,"align":1048576}
 EOF
 RUN

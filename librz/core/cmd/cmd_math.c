@@ -627,10 +627,196 @@ RZ_IPI RzCmdStatus rz_generate_sequence_handler(RzCore *core, int argc, const ch
 	return RZ_CMD_STATUS_OK;
 }
 
+static bool parse_addr_type(RZ_NONNULL const char *s, RZ_OUT RZ_NONNULL RzIOAddrType *out) {
+	if (RZ_STR_EQ(s, "virt")) {
+		*out = RZ_IO_ADDR_TYPE_VIRT;
+		return true;
+	}
+	if (RZ_STR_EQ(s, "phys")) {
+		*out = RZ_IO_ADDR_TYPE_PHYS;
+		return true;
+	}
+	if (RZ_STR_EQ(s, "file")) {
+		*out = RZ_IO_ADDR_TYPE_FILE;
+		return true;
+	}
+	return false;
+}
+
+static const char *addr_type_name(RzIOAddrType type) {
+	switch (type) {
+	case RZ_IO_ADDR_TYPE_VIRT:
+		return "virt";
+	case RZ_IO_ADDR_TYPE_PHYS:
+		return "phys";
+	case RZ_IO_ADDR_TYPE_FILE:
+		return "file";
+	default:
+		return "unknown";
+	}
+}
+
+static void addr_conv_print_json(RZ_NONNULL PJ *pj, RzIOAddrType from, RzIOAddrType to, RZ_NONNULL const RzIOAddrConv *conv) {
+	pj_o(pj);
+	pj_kn(pj, "addr", conv->addr);
+	pj_ks(pj, "from", addr_type_name(from));
+	pj_ks(pj, "to", addr_type_name(to));
+	pj_kn(pj, "map", conv->map_id);
+	if (conv->map_name) {
+		pj_ks(pj, "map_name", conv->map_name);
+	}
+	pj_ki(pj, "fd", conv->fd);
+	if (conv->file) {
+		pj_ks(pj, "file", conv->file);
+	}
+	if (conv->uri) {
+		pj_ks(pj, "uri", conv->uri);
+	}
+	if (conv->phys_addr.is_valid) {
+		pj_kn(pj, "phys_addr", conv->phys_addr.addr);
+		if (conv->phys_addr.flags) {
+			pj_kn(pj, "phys_flags", conv->phys_addr.flags);
+		}
+		if (conv->phys_addr.meta) {
+			pj_ks(pj, "phys_meta", conv->phys_addr.meta);
+		}
+	}
+	pj_end(pj);
+}
+
+/**
+ * \brief Convert an address between virtual, physical (MMU), and file offset address types.
+ */
+RZ_IPI RzCmdStatus rz_addr_convert_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state) {
+	RzIOAddrType from, to;
+	RzPVector /*<RzIOAddrConv *>*/ *results = NULL;
+	if (!parse_addr_type(argv[1], &from) || !parse_addr_type(argv[2], &to)) {
+		RZ_LOG_ERROR("core: Invalid address type (expected virt, phys, or file)\n");
+		goto err;
+	}
+	ut64 addr = argc >= 4 ? rz_num_math(core->num, argv[3]) : core->offset;
+	int fd = -1;
+	if (argc >= 5) {
+		if (!rz_num_is_valid_input(core->num, argv[4])) {
+			RZ_LOG_ERROR("core: Invalid file descriptor '%s'\n", argv[4]);
+			goto err;
+		}
+		st64 fd_val = (st64)rz_num_math(core->num, argv[4]);
+		if (fd_val < 0 || fd_val > ST32_MAX) {
+			RZ_LOG_ERROR("core: Invalid file descriptor '%s'\n", argv[4]);
+			goto err;
+		}
+		fd = (int)fd_val;
+	}
+
+	if ((from == RZ_IO_ADDR_TYPE_PHYS || to == RZ_IO_ADDR_TYPE_PHYS) && !rz_io_has_phys_addr(core->io)) {
+		RZ_LOG_ERROR("core: Physical addresses are not supported for the current binary\n");
+		goto err;
+	}
+
+	results = rz_io_addr_convert_all(core->io, from, to, addr, fd);
+	if (!results) {
+		goto err;
+	}
+	if (rz_pvector_empty(results)) {
+		RZ_LOG_ERROR("core: No %s -> %s mapping at 0x%08" PFMT64x "\n",
+			addr_type_name(from), addr_type_name(to), addr);
+		goto err;
+	}
+
+	const RzIOAddrConv *first = rz_pvector_at(results, 0);
+	core->num->value = first->addr;
+
+	const bool multi = rz_pvector_len(results) > 1;
+	bool has_phys_flags = false;
+	bool has_phys_meta = false;
+	void **it;
+	rz_pvector_foreach (results, it) {
+		const RzIOAddrConv *conv = *it;
+		if (conv->phys_addr.is_valid && conv->phys_addr.flags) {
+			has_phys_flags = true;
+		}
+		if (conv->phys_addr.is_valid && conv->phys_addr.meta) {
+			has_phys_meta = true;
+		}
+	}
+
+	rz_cmd_state_output_array_start(state);
+	if (state->mode == RZ_OUTPUT_MODE_TABLE) {
+		rz_cmd_state_output_set_columnsf(state, "Xddss", "addr", "map", "fd", "name", "file");
+		if (has_phys_flags) {
+			rz_cmd_state_output_set_columnsf(state, "x", "phys_flags");
+		}
+		if (has_phys_meta) {
+			rz_cmd_state_output_set_columnsf(state, "s", "phys_meta");
+		}
+	}
+
+	rz_pvector_foreach (results, it) {
+		const RzIOAddrConv *conv = *it;
+		switch (state->mode) {
+		case RZ_OUTPUT_MODE_JSON:
+			addr_conv_print_json(state->d.pj, from, to, conv);
+			break;
+		case RZ_OUTPUT_MODE_TABLE:
+			rz_table_add_rowf(state->d.t, "Xddss", conv->addr, (int)conv->map_id,
+				conv->fd, rz_str_get(conv->map_name), rz_str_get(conv->file));
+			if (has_phys_flags) {
+				rz_table_add_row_columnsf(state->d.t, "x",
+					conv->phys_addr.is_valid ? conv->phys_addr.flags : 0);
+			}
+			if (has_phys_meta) {
+				rz_table_add_row_columnsf(state->d.t, "s",
+					conv->phys_addr.is_valid ? rz_str_get(conv->phys_addr.meta) : "");
+			}
+			break;
+		case RZ_OUTPUT_MODE_QUIET:
+			rz_cons_printf(core->cons, "0x%08" PFMT64x "\n", conv->addr);
+			break;
+		case RZ_OUTPUT_MODE_STANDARD:
+			if (to == RZ_IO_ADDR_TYPE_FILE) {
+				rz_cons_printf(core->cons, "0x%08" PFMT64x " fd:%d %s\n",
+					conv->addr, conv->fd, rz_str_get(conv->file));
+			} else if (to == RZ_IO_ADDR_TYPE_PHYS) {
+				rz_cons_printf(core->cons, "0x%08" PFMT64x, conv->addr);
+				if (conv->phys_addr.flags) {
+					rz_cons_printf(core->cons, " flags:0x%" PFMT64x, conv->phys_addr.flags);
+				}
+				if (conv->phys_addr.meta) {
+					rz_cons_printf(core->cons, " meta:%s", conv->phys_addr.meta);
+				}
+				if (multi) {
+					rz_cons_printf(core->cons, " map:%u fd:%d %s",
+						conv->map_id, conv->fd, rz_str_get(conv->map_name));
+				}
+				rz_cons_newline(core->cons);
+			} else if (multi) {
+				rz_cons_printf(core->cons, "0x%08" PFMT64x " map:%u fd:%d %s\n",
+					conv->addr, conv->map_id, conv->fd, rz_str_get(conv->map_name));
+			} else {
+				rz_cons_printf(core->cons, "0x%08" PFMT64x "\n", conv->addr);
+			}
+			break;
+		default:
+			rz_warn_if_reached();
+			break;
+		}
+	}
+
+	rz_cmd_state_output_array_end(state);
+	rz_pvector_free(results);
+	return RZ_CMD_STATUS_OK;
+
+err:
+	rz_pvector_free(results);
+	core->num->value = UT64_MAX;
+	return RZ_CMD_STATUS_ERROR;
+}
+
 RZ_IPI RzCmdStatus rz_phys2virt_handler(RzCore *core, int argc, const char **argv) {
 	ut64 n = argc == 2 ? rz_num_math(core->num, argv[1]) : core->offset;
-	ut64 vaddr = rz_io_p2v(core->io, n);
-	if (vaddr == UT64_MAX) {
+	ut64 vaddr = UT64_MAX;
+	if (!rz_io_addr_convert(core->io, RZ_IO_ADDR_TYPE_FILE, RZ_IO_ADDR_TYPE_VIRT, n, -1, &vaddr)) {
 		rz_cons_printf(core->cons, "no map at 0x%08" PFMT64x "\n", n);
 	} else {
 		rz_cons_printf(core->cons, "0x%08" PFMT64x "\n", vaddr);
@@ -640,8 +826,8 @@ RZ_IPI RzCmdStatus rz_phys2virt_handler(RzCore *core, int argc, const char **arg
 
 RZ_IPI RzCmdStatus rz_virt2phys_handler(RzCore *core, int argc, const char **argv) {
 	ut64 n = argc == 2 ? rz_num_math(core->num, argv[1]) : core->offset;
-	ut64 paddr = rz_io_v2p(core->io, n);
-	if (paddr == UT64_MAX) {
+	ut64 paddr = UT64_MAX;
+	if (!rz_io_addr_convert(core->io, RZ_IO_ADDR_TYPE_VIRT, RZ_IO_ADDR_TYPE_FILE, n, -1, &paddr)) {
 		rz_cons_printf(core->cons, "no map at 0x%08" PFMT64x "\n", n);
 	} else {
 		rz_cons_printf(core->cons, "0x%08" PFMT64x "\n", paddr);

@@ -970,3 +970,226 @@ EXPECT=<<EOF
 {"int64":"-1","uint64":"18446744073709551615","hex":"0xffffffffffffffff","octal":"01777777777777777777777","unit":"16E","segment":"fffff000:0fff","fvalue":"-1.0","float":"-1.000000f","double":"-1.000000","binary":"0b1111111111111111111111111111111111111111111111111111111111111111","trits":"0t11112220022122120101211020120210210211220","kind":"ut64"}
 EOF
 RUN
+
+NAME=%a TriCore ELF virt/phys/file conversions
+FILE=bins/elf/float_ex1/float_ex1_tricore_gcc
+CMDS=<<EOF
+%a virt phys 0xd0000010
+%a phys virt 0x80008358
+%a virt file 0xd0000010
+%a file phys 0x10010
+%a virt phys 0xd00008b0
+%a phys virt 0x80008bf8
+%a virt file 0xd00008b0
+%aj virt phys 0xd0000010
+%at virt phys 0xd0000010
+%aq virt phys 0xd0000010
+%v $?
+iSS
+EOF
+EXPECT=<<EOF
+0x80008358
+0xd0000010
+0x00010010 fd:3 bins/elf/float_ex1/float_ex1_tricore_gcc
+0x80008358
+0x80008bf8
+0xd0001118 map:6 fd:6 mmap.LOAD4
+0xd0000d18 map:5 fd:5 mmap.LOAD3
+0xd0000918 map:4 fd:5 mmap.LOAD2
+0xd00008b0 map:2 fd:4 mmap.LOAD1
+[{"addr":2147517272,"from":"virt","to":"phys","map":3,"map_name":"fmap.LOAD1","fd":3,"file":"bins/elf/float_ex1/float_ex1_tricore_gcc","uri":"bins/elf/float_ex1/float_ex1_tricore_gcc","phys_addr":2147517272}]
+      addr map fd name       file                                     
+----------------------------------------------------------------------
+0x80008358   3  3 fmap.LOAD1 bins/elf/float_ex1/float_ex1_tricore_gcc
+0x80008358
+0x80008358
+     paddr   size      vaddr  vsize  phys_addr  align perm name  
+-----------------------------------------------------------------
+0x00004000 0x8348 0x80000000 0x8348 0x80000000 0x4000 -r-x LOAD0
+0x00010000  0x8b0 0xd0000000  0x918 0x80008348 0x4000 -rw- LOAD1
+0x00010918    0x0 0xd0000918  0x400 0x80008bf8 0x4000 -rw- LOAD2
+0x00010d18    0x0 0xd0000d18  0x400 0x80008bf8 0x4000 -rw- LOAD3
+0x00011118    0x0 0xd0001118 0x2000 0x80008bf8 0x4000 -rw- LOAD4
+0x00013140    0x0 0xd0003140 0x1000 0x80008c00 0x4000 -rw- LOAD5
+0x00000000   0x34 0x80000000   0x34 ----------    0x0 -rw- ehdr
+EOF
+RUN
+
+NAME=%a ELF with zero physical address
+FILE=bins/elf/analysis/example.elf
+CMDS=<<EOF
+%a virt phys 0x0
+%a phys virt 0x0
+%a virt phys 0x20000000
+%a phys virt 0x1bf4
+%a phys file 0x1bf4
+EOF
+EXPECT=<<EOF
+0x00000000
+0x00000000
+0x00001bf4
+0x20000000
+0x00010000 fd:3 bins/elf/analysis/example.elf
+EOF
+RUN
+
+NAME=%a AVR ELF virt/phys/file with BSS
+FILE=bins/elf/analysis/bugurtos-avr.elf
+CMDS=<<EOF
+%a virt phys 0x0
+%a virt phys 0x00800100
+%a virt file 0x00800100
+%a phys virt 0x234c
+EOF
+EXPECT=<<EOF
+0x00000000
+0x0000234c
+0x00800100
+EOF
+RUN
+
+NAME=%a GNS1 firmware shadowed VA and phys_meta
+FILE=bins/firmware/gns1_test.bin
+CMDS=<<EOF
+%a virt phys 0x10000000
+%a phys virt 0x15000000
+%a phys virt 0x12000000
+%aj virt phys 0x10000000
+%at virt phys 0x10000000
+%aq virt phys 0x10000000
+iSj~{[0].phys_meta}
+EOF
+EXPECT=<<EOF
+0x15000000 meta:region_b map:3 fd:3 fmap.region_b_text_2
+0x12000000 meta:region_a map:1 fd:3 fmap.region_a_text_0
+0x10000000
+0x10000000
+[{"addr":352321536,"from":"virt","to":"phys","map":3,"map_name":"fmap.region_b_text_2","fd":3,"file":"bins/firmware/gns1_test.bin","uri":"bins/firmware/gns1_test.bin","phys_addr":352321536,"phys_meta":"region_b"},{"addr":301989888,"from":"virt","to":"phys","map":1,"map_name":"fmap.region_a_text_0","fd":3,"file":"bins/firmware/gns1_test.bin","uri":"bins/firmware/gns1_test.bin","phys_addr":301989888,"phys_meta":"region_a"}]
+      addr map fd name                 file                        phys_meta 
+-----------------------------------------------------------------------------
+0x15000000   3  3 fmap.region_b_text_2 bins/firmware/gns1_test.bin region_b
+0x12000000   1  3 fmap.region_a_text_0 bins/firmware/gns1_test.bin region_a
+0x15000000
+0x12000000
+region_a
+EOF
+RUN
+
+NAME=%a MTK md1rom aliased mappings and deduplication
+FILE=bins/mtk/md1rom
+CMDS=<<EOF
+%a virt phys 0x90000060
+%a phys virt 0x90000060
+%a phys file 0x90000060
+%a file phys 0x60
+%a file virt 0x60
+%aj phys virt 0x90000060
+EOF
+EXPECT=<<EOF
+0x90000060 map:2 fd:3 fmap.code.kuseg
+0x900000c0 map:1 fd:3 fmap.code
+0x90000060 map:2 fd:3 fmap.code.kuseg
+0x90000000 map:1 fd:3 fmap.code
+0x00000060 fd:3 bins/mtk/md1rom
+0x90000060
+0x90000060 map:2 fd:3 fmap.code.kuseg
+0x90000000 map:1 fd:3 fmap.code
+[{"addr":2415919200,"from":"phys","to":"virt","map":2,"map_name":"fmap.code.kuseg","fd":3,"file":"bins/mtk/md1rom","uri":"bins/mtk/md1rom","phys_addr":2415919200},{"addr":2415919104,"from":"phys","to":"virt","map":1,"map_name":"fmap.code","fd":3,"file":"bins/mtk/md1rom","uri":"bins/mtk/md1rom","phys_addr":2415919200}]
+EOF
+RUN
+
+NAME=%a MTK md1img nested vfile mappings
+FILE=bins/mtk/md1img
+CMDS=<<EOF
+%a virt phys 0x90000060
+%a phys virt 0x90000060
+%a phys file 0x90000060
+%a file phys 0x60
+EOF
+EXPECT=<<EOF
+0x90000060 map:2 fd:4 vmap.md1rom.kuseg
+0x900000c0 map:1 fd:4 vmap.md1rom
+0x90000060 map:2 fd:4 vmap.md1rom.kuseg
+0x90000000 map:1 fd:4 vmap.md1rom
+0x00000060 fd:4 vfile://0/md1rom
+0x90000060
+EOF
+RUN
+
+NAME=%a PIE ELF patched vfile resolves disk path and rejects phys
+FILE=bins/elf/analysis/pie
+CMDS=<<EOF
+%a virt file 0x173c
+%a virt phys 0x173c
+%p 0x173c
+%P 0x73c
+EOF
+EXPECT=<<EOF
+0x0000073c fd:6 bins/elf/analysis/pie
+0x0000073c
+0x0000173c
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Physical addresses are not supported for the current binary
+EOF
+RUN
+
+NAME=%a ELF error handling and invalid arguments
+FILE=bins/elf/ioli/crackme0x00
+CMDS=<<EOF
+%a virt file 0x08048010
+%aj virt file 0x08048010
+%a file virt 0x10
+%a virt phys 0x08048010
+%v $?
+%a virt file 0x0804a01c
+%a foo bar 0x0
+%a virt bar 0x0
+%a virt file 0x0 -5
+%a virt file 0x0 0x100000000
+%a virt file 0x0 notanumber
+%a virt file 0x08048010 999
+EOF
+EXPECT=<<EOF
+0x00000010 fd:3 bins/elf/ioli/crackme0x00
+[{"addr":16,"from":"virt","to":"file","map":2,"map_name":"fmap.LOAD0","fd":3,"file":"bins/elf/ioli/crackme0x00","uri":"bins/elf/ioli/crackme0x00"}]
+0x08048010 map:2 fd:3 fmap.LOAD0
+0x0804a038 map:1 fd:4 vmap.reloc-targets
+0xffffffffffffffff
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Physical addresses are not supported for the current binary
+ERROR: core: No virt -> file mapping at 0x0804a01c
+ERROR: core: Invalid address type (expected virt, phys, or file)
+ERROR: core: Invalid address type (expected virt, phys, or file)
+ERROR: core: Invalid file descriptor '-5'
+ERROR: core: Invalid file descriptor '0x100000000'
+ERROR: core: Invalid file descriptor 'notanumber'
+ERROR: core: No virt -> file mapping at 0x08048010
+EOF
+RUN
+
+NAME=%a PE binary rejects phys
+FILE=bins/pe/tiny.exe
+CMDS=<<EOF
+%a virt phys 0x401000
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+ERROR: core: Physical addresses are not supported for the current binary
+EOF
+RUN
+
+NAME=%a ELF core dump rejects phys
+FILE=bins/elf/core/core-linux-x86_64
+CMDS=<<EOF
+%a virt phys 0x400000
+EOF
+EXPECT=<<EOF
+EOF
+EXPECT_ERR=<<EOF
+WARNING: Number of sections is 0.
+ERROR: core: Physical addresses are not supported for the current binary
+EOF
+RUN

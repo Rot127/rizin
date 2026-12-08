@@ -349,15 +349,57 @@ commands:
         type: RZ_CMD_ARG_TYPE_RZNUM
       - name: step
         type: RZ_CMD_ARG_TYPE_RZNUM
+  - name: "%a"
+    summary: Convert address between virtual, physical (MMU), and file offset types
+    description: >-
+      Convert an address between virtual (`virt`), hardware/MMU physical (`phys`),
+      and file offset (`file`) address types using the active IO maps.
+      Physical address conversions require the active RzBin plugin/binary to provide
+      physical addresses. Pass `<fd>` to filter conversions to a specific file descriptor.
+    cname: addr_convert
+    type: RZ_CMD_DESC_TYPE_ARGV_STATE
+    modes:
+      - RZ_OUTPUT_MODE_STANDARD
+      - RZ_OUTPUT_MODE_JSON
+      - RZ_OUTPUT_MODE_TABLE
+      - RZ_OUTPUT_MODE_QUIET
+    args:
+      - name: from
+        type: RZ_CMD_ARG_TYPE_CHOICES
+        choices: ["virt", "phys", "file"]
+      - name: to
+        type: RZ_CMD_ARG_TYPE_CHOICES
+        choices: ["virt", "phys", "file"]
+      - name: addr
+        type: RZ_CMD_ARG_TYPE_RZNUM
+        optional: true
+      - name: fd
+        type: RZ_CMD_ARG_TYPE_NUM
+        optional: true
+    details:
+      - name: Examples
+        entries:
+          - text: "%a"
+            arg_str: " virt phys 0xfe000000"
+            comment: Convert virtual address 0xfe000000 to MMU physical address
+          - text: "%a"
+            arg_str: " phys file 0x87400100"
+            comment: Convert MMU physical address to backing file offset and path/id
+          - text: "%a"
+            arg_str: " file virt 0x0 7"
+            comment: Convert file offset 0x0 in fd 7 to virtual address
+          - text: "%aj"
+            arg_str: " phys virt 0x90000060"
+            comment: Print all matching virtual addresses in JSON format
   - name: "%P"
-    summary: Convert physical to virtual address
+    summary: Convert file offset to virtual address (alias for `%a file virt`)
     cname: phys2virt
     args:
       - name: paddr
         type: RZ_CMD_ARG_TYPE_RZNUM
         optional: true
   - name: "%p"
-    summary: Virtual to physical address conversion
+    summary: Convert virtual address to file offset (alias for `%a virt file`)
     cname: virt2phys
     args:
       - name: vaddr

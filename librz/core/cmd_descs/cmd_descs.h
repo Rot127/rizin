@@ -314,6 +314,8 @@ RZ_IPI RzCmdStatus rz_numeric_expr_to_hex_handler(RzCore *core, int argc, const 
 RZ_IPI RzCmdStatus rz_hex_to_ascii_handler(RzCore *core, int argc, const char **argv);
 // "%s"
 RZ_IPI RzCmdStatus rz_generate_sequence_handler(RzCore *core, int argc, const char **argv);
+// "%a"
+RZ_IPI RzCmdStatus rz_addr_convert_handler(RzCore *core, int argc, const char **argv, RzCmdStateOutput *state);
 // "%P"
 RZ_IPI RzCmdStatus rz_phys2virt_handler(RzCore *core, int argc, const char **argv);
 // "%p"
