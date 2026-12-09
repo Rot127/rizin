@@ -57,8 +57,13 @@ RZ_API bool rz_io_map_remap(RzIO *io, ut32 id, ut64 addr) {
 		ut64 size = map->itv.size;
 		map->itv.addr = addr;
 		if (size && UT64_MAX - size + 1 < addr) {
-			map->itv.size = -addr;
-			rz_io_map_new(io, map->fd, map->perm, map->delta - addr, 0, size + addr);
+			ut64 first_size = -addr;
+			map->itv.size = first_size;
+			RzIOMap *split = rz_io_map_new(io, map->fd, map->perm, map->delta - addr, 0, size + addr);
+			if (split && map->phys_addr.is_valid && !UT64_ADD_OVFCHK(map->phys_addr.addr, first_size)) {
+				rz_io_map_set_phys_addr(split, map->phys_addr.addr + first_size,
+					map->phys_addr.flags, map->phys_addr.meta);
+			}
 		}
 		io_map_calculate_skyline(io);
 		return true;
@@ -85,6 +90,7 @@ static void map_free(void *p) {
 	RzIOMap *map = (RzIOMap *)p;
 	if (map) {
 		free(map->name);
+		rz_io_phys_addr_fini(&map->phys_addr);
 		free(map);
 	}
 }
@@ -107,13 +113,30 @@ RZ_API void rz_io_map_init(RzIO *io) {
 	io->map_ids = rz_id_pool_new(1, END_OF_MAP_IDS);
 }
 
+/**
+ * \brief Compare two \c RzIOMap descriptors for exact property equality.
+ * \param a First IO map.
+ * \param b Second IO map.
+ * \return True if all properties of \p a and \p b match.
+ */
+RZ_API bool rz_io_map_eq(RZ_NONNULL const RzIOMap *a, RZ_NONNULL const RzIOMap *b) {
+	rz_return_val_if_fail(a && b, false);
+	if (a == b) {
+		return true;
+	}
+	return a->fd == b->fd && a->perm == b->perm && a->id == b->id &&
+		rz_itv_eq(a->itv, b->itv) && a->delta == b->delta &&
+		RZ_STR_EQ(a->name, b->name) && a->user == b->user &&
+		rz_io_phys_addr_eq(&a->phys_addr, &b->phys_addr);
+}
+
 // check if a map with exact the same properties exists
 RZ_API bool rz_io_map_exists(RzIO *io, RzIOMap *map) {
 	rz_return_val_if_fail(io && map, false);
 	void **it;
 	rz_pvector_foreach (&io->maps, it) {
 		RzIOMap *m = *it;
-		if (!memcmp(m, map, sizeof(RzIOMap))) {
+		if (rz_io_map_eq(m, map)) {
 			return true;
 		}
 	}
@@ -407,8 +430,14 @@ RZ_API bool rz_io_map_resize(RzIO *io, ut32 id, ut64 newsize) {
 	}
 	ut64 addr = map->itv.addr;
 	if (newsize && UT64_MAX - newsize + 1 < addr) {
-		map->itv.size = -addr;
-		rz_io_map_new(io, map->fd, map->perm, map->delta - addr, 0, newsize + addr);
+		ut64 first_size = -addr;
+		map->itv.size = first_size;
+		RzIOMap *split = rz_io_map_new(io, map->fd, map->perm, map->delta - addr, 0, newsize + addr);
+		if (split && map->phys_addr.is_valid && !UT64_ADD_OVFCHK(map->phys_addr.addr, first_size)) {
+			rz_io_map_set_phys_addr(split, map->phys_addr.addr + first_size,
+				map->phys_addr.flags, map->phys_addr.meta);
+		}
+		io_map_calculate_skyline(io);
 		return true;
 	}
 	map->itv.size = newsize;

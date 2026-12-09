@@ -744,6 +744,215 @@ bool test_rz_io_boundaries(void) {
 	mu_end;
 }
 
+bool test_rz_io_phys_addr_api(void) {
+	RzIOPhysAddr a = { 0 };
+	RzIOPhysAddr b = { 0 };
+	mu_assert_false(a.is_valid, "zero-initialized RzIOPhysAddr is invalid");
+	mu_assert_true(rz_io_phys_addr_eq(&a, &b), "two invalid RzIOPhysAddr are equal");
+
+	rz_io_phys_addr_set(&a, 0x0, 0x10, "adsp");
+	mu_assert_true(a.is_valid, "physical address 0x0 is valid");
+	mu_assert_eq(a.addr, 0x0, "addr is 0");
+	mu_assert_eq(a.flags, 0x10, "flags set");
+	mu_assert_streq(a.meta, "adsp", "meta set");
+	mu_assert_false(rz_io_phys_addr_eq(&a, &b), "valid != invalid");
+
+	// Self-aliasing meta pointer
+	rz_io_phys_addr_set(&a, 0x2000, 0x20, a.meta);
+	mu_assert_eq(a.addr, 0x2000, "addr updated");
+	mu_assert_streq(a.meta, "adsp", "meta survived self-alias");
+
+	// Deep copy and self-copy
+	rz_io_phys_addr_copy(&b, &a);
+	mu_assert_true(rz_io_phys_addr_eq(&a, &b), "copied RzIOPhysAddr equals source");
+	rz_io_phys_addr_copy(&b, &b);
+	mu_assert_true(rz_io_phys_addr_eq(&a, &b), "self-copy preserves equality");
+
+	rz_io_phys_addr_set(&b, 0x3000, 0x20, "adsp");
+	mu_assert_false(rz_io_phys_addr_eq(&a, &b), "different addr is not equal");
+	rz_io_phys_addr_set(&b, 0x2000, 0x30, "adsp");
+	mu_assert_false(rz_io_phys_addr_eq(&a, &b), "different flags is not equal");
+	rz_io_phys_addr_set(&b, 0x2000, 0x20, "cdsp");
+	mu_assert_false(rz_io_phys_addr_eq(&a, &b), "different meta is not equal");
+
+	rz_io_phys_addr_fini(&a);
+	mu_assert_false(a.is_valid, "fini clears is_valid");
+	mu_assert_null(a.meta, "fini clears meta");
+	rz_io_phys_addr_copy(&b, &a);
+	mu_assert_false(b.is_valid, "destination now invalid");
+	rz_io_phys_addr_fini(NULL);
+	rz_io_addr_conv_free(NULL);
+	mu_end;
+}
+
+bool test_rz_io_addr_convert(void) {
+	RzIO *io = rz_io_new();
+	mu_assert_notnull(io, "io alloc");
+	mu_assert_false(rz_io_has_phys_addr(io), "no physical addresses initially");
+
+	// Backing file 1 (malloc://0x200), mapped at VA 0x1000, delta 0x40, phys 0x0 (valid zero PA!)
+	RzIOMap *m1 = NULL;
+	RzIODesc *d1 = rz_io_open_at(io, "malloc://0x200", RZ_PERM_RW, 0, 0x1000, &m1);
+	mu_assert_notnull(d1, "open d1");
+	mu_assert_notnull(m1, "map m1");
+	m1->delta = 0x40;
+	m1->itv.size = 0x100;
+	rz_io_map_set_name(m1, "seg0");
+	rz_io_update(io);
+	mu_assert_false(rz_io_has_phys_addr(io), "still no physical addresses before set");
+
+	rz_io_map_set_phys_addr(m1, 0x0, 0x8, "region_a");
+	mu_assert_true(rz_io_has_phys_addr(io), "physical address now present");
+	mu_assert_true(rz_io_map_exists(io, m1), "rz_io_map_exists matches map with phys_addr");
+
+	// Zero-fill null:// tail for seg0: VA 0x1100..0x11ff, phys 0x100..0x1ff, NO file backing
+	RzIOMap *m_null = NULL;
+	RzIODesc *d_null = rz_io_open_at(io, "null://0x100", RZ_PERM_RW, 0, 0x1100, &m_null);
+	mu_assert_notnull(d_null, "open null");
+	mu_assert_notnull(m_null, "map null");
+	rz_io_map_set_phys_addr(m_null, 0x100, 0x8, "region_a");
+
+	// Alias map on same fd/delta/phys at higher VA 0x80001000 (higher priority)
+	RzIOMap *m_alias = rz_io_map_add(io, d1->fd, RZ_PERM_RX, 0x40, 0x80001000, 0x100);
+	mu_assert_notnull(m_alias, "alias map");
+	rz_io_map_set_name(m_alias, "seg0.alias");
+	rz_io_map_set_phys_addr(m_alias, 0x0, 0x8, "region_a");
+
+	// Second backing file at same delta 0x40, different VA & phys
+	RzIOMap *m2 = NULL;
+	RzIODesc *d2 = rz_io_open_at(io, "malloc://0x100", RZ_PERM_R, 0, 0x2000, &m2);
+	mu_assert_notnull(d2, "open d2");
+	mu_assert_notnull(m2, "map m2");
+	m2->delta = 0x40;
+	m2->itv.size = 0x80;
+	rz_io_map_set_phys_addr(m2, 0x50000, 0, NULL);
+	rz_io_update(io);
+
+	// All 6 conversions on seg0 (phys 0x0 + 0x20)
+	ut64 out = UT64_MAX;
+	mu_assert_true(rz_io_addr_convert(io, RZ_IO_ADDR_TYPE_VIRT, RZ_IO_ADDR_TYPE_PHYS, 0x1020, -1, &out), "virt->phys");
+	mu_assert_eq(out, 0x20, "virt->phys value");
+	mu_assert_true(rz_io_addr_convert(io, RZ_IO_ADDR_TYPE_VIRT, RZ_IO_ADDR_TYPE_FILE, 0x1020, -1, &out), "virt->file");
+	mu_assert_eq(out, 0x60, "virt->file value");
+	mu_assert_true(rz_io_addr_convert(io, RZ_IO_ADDR_TYPE_PHYS, RZ_IO_ADDR_TYPE_FILE, 0x20, -1, &out), "phys->file");
+	mu_assert_eq(out, 0x60, "phys->file value");
+	mu_assert_true(rz_io_addr_convert(io, RZ_IO_ADDR_TYPE_FILE, RZ_IO_ADDR_TYPE_PHYS, 0x60, d1->fd, &out), "file->phys with fd");
+	mu_assert_eq(out, 0x20, "file->phys value");
+	mu_assert_true(rz_io_addr_convert(io, RZ_IO_ADDR_TYPE_VIRT, RZ_IO_ADDR_TYPE_VIRT, 0x1020, -1, &out), "virt->virt identity");
+	mu_assert_eq(out, 0x1020, "virt->virt value");
+
+	// null:// tail: virt <-> phys works, virt/phys <-> file skips null://
+	mu_assert_true(rz_io_addr_convert(io, RZ_IO_ADDR_TYPE_VIRT, RZ_IO_ADDR_TYPE_PHYS, 0x1140, -1, &out), "null virt->phys");
+	mu_assert_eq(out, 0x140, "null virt->phys value");
+	mu_assert_true(rz_io_addr_convert(io, RZ_IO_ADDR_TYPE_PHYS, RZ_IO_ADDR_TYPE_VIRT, 0x140, -1, &out), "null phys->virt");
+	mu_assert_eq(out, 0x1140, "null phys->virt value");
+	mu_assert_false(rz_io_addr_convert(io, RZ_IO_ADDR_TYPE_VIRT, RZ_IO_ADDR_TYPE_FILE, 0x1140, -1, &out), "null virt->file rejected");
+	mu_assert_false(rz_io_addr_convert(io, RZ_IO_ADDR_TYPE_PHYS, RZ_IO_ADDR_TYPE_FILE, 0x140, -1, &out), "null phys->file rejected");
+
+	// 1-to-many aliasing: phys 0x20 -> 2 virtual addresses (highest-priority alias first)
+	RzPVector /*<RzIOAddrConv *>*/ *all = rz_io_addr_convert_all(io, RZ_IO_ADDR_TYPE_PHYS, RZ_IO_ADDR_TYPE_VIRT, 0x20, -1);
+	mu_assert_notnull(all, "convert_all phys->virt");
+	mu_assert_eq(rz_pvector_len(all), 2, "two aliased VAs");
+	RzIOAddrConv *c0 = rz_pvector_at(all, 0);
+	RzIOAddrConv *c1 = rz_pvector_at(all, 1);
+	mu_assert_eq(c0->addr, 0x80001020, "highest-priority VA first");
+	mu_assert_eq(c1->addr, 0x1020, "second VA");
+	mu_assert_streq(c0->phys_addr.meta, "region_a", "phys meta propagated");
+	rz_pvector_free(all);
+
+	// Alias deduplication: phys 0x20 -> file collapses to 1 entry on d1
+	all = rz_io_addr_convert_all(io, RZ_IO_ADDR_TYPE_PHYS, RZ_IO_ADDR_TYPE_FILE, 0x20, -1);
+	mu_assert_notnull(all, "convert_all phys->file");
+	mu_assert_eq(rz_pvector_len(all), 1, "aliased phys->file deduplicated");
+	c0 = rz_pvector_at(all, 0);
+	mu_assert_eq(c0->addr, 0x60, "file offset");
+	mu_assert_eq(c0->fd, d1->fd, "file fd");
+	rz_pvector_free(all);
+
+	// Multi-file fd filter on file offset 0x60 (shared by d1 and d2)
+	all = rz_io_addr_convert_all(io, RZ_IO_ADDR_TYPE_FILE, RZ_IO_ADDR_TYPE_PHYS, 0x60, -1);
+	mu_assert_notnull(all, "convert_all file->phys");
+	mu_assert_eq(rz_pvector_len(all), 2, "two distinct physical addresses across d1 and d2");
+	rz_pvector_free(all);
+
+	all = rz_io_addr_convert_all(io, RZ_IO_ADDR_TYPE_FILE, RZ_IO_ADDR_TYPE_VIRT, 0x60, d2->fd);
+	mu_assert_notnull(all, "convert_all file->virt filtered by d2");
+	mu_assert_eq(rz_pvector_len(all), 1, "single match for d2");
+	mu_assert_eq(((RzIOAddrConv *)rz_pvector_at(all, 0))->addr, 0x2020, "d2 VA");
+	rz_pvector_free(all);
+
+	// Clearing phys_addr removes it from phys lookup (and tests virt/file -> phys on a map without phys_addr)
+	rz_io_map_clear_phys_addr(m2);
+	mu_assert_false(rz_io_addr_convert(io, RZ_IO_ADDR_TYPE_PHYS, RZ_IO_ADDR_TYPE_VIRT, 0x50000, -1, &out), "cleared phys_addr not matched");
+	mu_assert_false(rz_io_addr_convert(io, RZ_IO_ADDR_TYPE_VIRT, RZ_IO_ADDR_TYPE_PHYS, 0x2020, -1, &out), "map without phys_addr fails virt->phys");
+	all = rz_io_addr_convert_all(io, RZ_IO_ADDR_TYPE_VIRT, RZ_IO_ADDR_TYPE_PHYS, 0x2020, -1);
+	mu_assert_notnull(all, "convert_all without phys_addr");
+	mu_assert_eq(rz_pvector_len(all), 0, "empty result when map has no phys_addr");
+	rz_pvector_free(all);
+
+	// Multi-fd and multi-offset non-duplicate FILE results at same VA
+	RzIOMap *m2_ov = rz_io_map_add(io, d2->fd, RZ_PERM_R, 0x10, 0x1000, 0x40);
+	mu_assert_notnull(m2_ov, "overlay map on d2 at VA 0x1000");
+	RzIOMap *m1_ov = rz_io_map_add(io, d1->fd, RZ_PERM_R, 0x80, 0x1000, 0x40);
+	mu_assert_notnull(m1_ov, "overlay map on d1 at VA 0x1000 with different delta");
+	all = rz_io_addr_convert_all(io, RZ_IO_ADDR_TYPE_VIRT, RZ_IO_ADDR_TYPE_FILE, 0x1010, -1);
+	mu_assert_notnull(all, "convert_all virt->file across overlapping maps");
+	mu_assert_eq(rz_pvector_len(all), 3, "distinct (fd, offset) results preserved");
+	rz_pvector_free(all);
+
+	// Overflow guards in phys and file target types, plus invalid type enum
+	RzIOMap *m_ovf = rz_io_map_add(io, d2->fd, RZ_PERM_R, UT64_MAX - 0x4, 0x4000, 0x20);
+	mu_assert_notnull(m_ovf, "overflow test map");
+	rz_io_map_set_phys_addr(m_ovf, UT64_MAX - 0x4, 0, NULL);
+	mu_assert_false(rz_io_addr_convert(io, RZ_IO_ADDR_TYPE_VIRT, RZ_IO_ADDR_TYPE_PHYS, 0x4010, -1, &out), "phys_addr addition overflow rejected");
+	mu_assert_false(rz_io_addr_convert(io, RZ_IO_ADDR_TYPE_VIRT, RZ_IO_ADDR_TYPE_FILE, 0x4010, -1, &out), "file delta addition overflow rejected");
+	mu_assert_false(rz_io_addr_convert(io, (RzIOAddrType)99, RZ_IO_ADDR_TYPE_VIRT, 0x1000, -1, &out), "invalid source type rejected");
+	mu_assert_false(rz_io_addr_convert(io, RZ_IO_ADDR_TYPE_VIRT, (RzIOAddrType)99, 0x1000, -1, &out), "invalid target type rejected");
+
+	// rz_io_map_eq and rz_io_map_exists field mismatch checks
+	mu_assert_true(rz_io_map_eq(m1, m1), "rz_io_map_eq self equality");
+	RzIOMap fake = *m1;
+	mu_assert_true(rz_io_map_eq(m1, &fake), "rz_io_map_eq equal copy");
+	fake.phys_addr = (RzIOPhysAddr){ 0 };
+	mu_assert_false(rz_io_map_eq(m1, &fake), "rz_io_map_eq mismatching phys_addr");
+	mu_assert_false(rz_io_map_exists(io, &fake), "mismatching phys_addr");
+	fake = *m1;
+	fake.perm = RZ_PERM_W;
+	mu_assert_false(rz_io_map_exists(io, &fake), "mismatching perm");
+	fake = *m1;
+	fake.delta = 0x999;
+	mu_assert_false(rz_io_map_exists(io, &fake), "mismatching delta");
+	fake = *m1;
+	fake.itv.addr = 0xdead;
+	mu_assert_false(rz_io_map_exists(io, &fake), "mismatching itv");
+	fake = *m1;
+	fake.name = "other";
+	mu_assert_false(rz_io_map_exists(io, &fake), "mismatching name");
+	fake = *m1;
+	fake.user = (void *)0x1;
+	mu_assert_false(rz_io_map_exists(io, &fake), "mismatching user");
+
+	// Wrap-around split via remap preserves and offsets phys_addr on low half
+	RzIOMap *mw = rz_io_map_add(io, d1->fd, RZ_PERM_R, 0, 0x9000, 0x20);
+	mu_assert_notnull(mw, "wrap map");
+	rz_io_map_set_phys_addr(mw, 0xa0000, 0x4, "wrap");
+	mu_assert_true(rz_io_map_remap(io, mw->id, UT64_MAX - 0xf), "remap across UT64_MAX");
+	mu_assert_true(rz_io_addr_convert(io, RZ_IO_ADDR_TYPE_VIRT, RZ_IO_ADDR_TYPE_PHYS, 0x4, -1, &out), "wrapped low half virt->phys");
+	mu_assert_eq(out, 0xa0014, "wrapped phys offset matches first_size + 4");
+
+	// Wrap-around split via resize preserves and offsets phys_addr on low half
+	RzIOMap *mr = rz_io_map_add(io, d1->fd, RZ_PERM_R, 0, UT64_MAX - 0x7, 0x4);
+	mu_assert_notnull(mr, "resize wrap map");
+	rz_io_map_set_phys_addr(mr, 0xb0000, 0x1, "resize");
+	mu_assert_true(rz_io_map_resize(io, mr->id, 0x20), "resize across UT64_MAX");
+	mu_assert_true(rz_io_addr_convert(io, RZ_IO_ADDR_TYPE_VIRT, RZ_IO_ADDR_TYPE_PHYS, 0x3, -1, &out), "resized low half virt->phys");
+	mu_assert_eq(out, 0xb000b, "resized phys offset matches first_size + 3");
+
+	rz_io_close_all(io);
+	rz_io_free(io);
+	mu_end;
+}
+
 bool all_tests(void) {
 	mu_run_test(test_rz_io_read_at_mapped);
 	mu_run_test(test_rz_io_nread_at);
@@ -764,6 +973,8 @@ bool all_tests(void) {
 	mu_run_test(test_rz_io_map_del_on_close);
 	mu_run_test(test_rz_io_map_del_on_close_all);
 	mu_run_test(test_rz_io_boundaries);
+	mu_run_test(test_rz_io_phys_addr_api);
+	mu_run_test(test_rz_io_addr_convert);
 	return tests_passed != tests_run;
 }
 

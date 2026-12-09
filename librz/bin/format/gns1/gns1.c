@@ -243,6 +243,13 @@ RZ_IPI RzPVector /*<RzBinSection *>*/ *gns1_sections(RzBinFile *bf) {
 
 		// rebase to internal base
 		section->vaddr = gns1_translate_vaddr(entry->paddr);
+		const char *region_meta = NULL;
+		if (entry->region == GNS1_REGION_A) {
+			region_meta = "region_a";
+		} else if (entry->region == GNS1_REGION_B) {
+			region_meta = "region_b";
+		}
+		rz_io_phys_addr_set(&section->phys_addr, entry->paddr, 0, region_meta);
 
 		if ((entry->paddr & 0xFFFFFF) == 0) {
 			section->perm = RZ_PERM_RX;

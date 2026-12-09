@@ -71,6 +71,8 @@ static RzIODesc *vf_open(RzIO *io, const char *pathname, int rw, int mode) {
 	desc = rz_io_desc_new(io, &rz_core_io_plugin_vfile, pathname, rw, ctx);
 	if (!desc) {
 		free(ctx);
+	} else if (vfile->path) {
+		desc->name = rz_str_dup(vfile->path);
 	}
 beach:
 	free(vfile_path);

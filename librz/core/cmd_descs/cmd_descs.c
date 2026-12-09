@@ -46,6 +46,7 @@ static const RzCmdDescDetail set_last_eval_expr_details[2];
 static const RzCmdDescDetail compare_and_set_core_num_value_details[2];
 static const RzCmdDescDetail exec_cmd_if_core_num_value_positive_details[2];
 static const RzCmdDescDetail exec_cmd_if_core_num_value_negative_details[2];
+static const RzCmdDescDetail addr_convert_details[2];
 static const RzCmdDescDetail push_escaped_details[3];
 static const RzCmdDescDetail analysis_all_esil_details[2];
 static const RzCmdDescDetail analyze_all_preludes_details[2];
@@ -246,6 +247,7 @@ static const RzCmdDescArg ascii_to_hex_args[2];
 static const RzCmdDescArg numeric_expr_to_hex_args[2];
 static const RzCmdDescArg hex_to_ascii_args[2];
 static const RzCmdDescArg generate_sequence_args[4];
+static const RzCmdDescArg addr_convert_args[5];
 static const RzCmdDescArg phys2virt_args[2];
 static const RzCmdDescArg virt2phys_args[2];
 static const RzCmdDescArg yank_hud_file_args[2];
@@ -3892,6 +3894,54 @@ static const RzCmdDescHelp generate_sequence_help = {
 	.args = generate_sequence_args,
 };
 
+static const RzCmdDescDetailEntry addr_convert_Examples_detail_entries[] = {
+	{ .text = "%a", .arg_str = " virt phys 0xfe000000", .comment = "Convert virtual address 0xfe000000 to MMU physical address" },
+	{ .text = "%a", .arg_str = " phys file 0x87400100", .comment = "Convert MMU physical address to backing file offset and path/id" },
+	{ .text = "%a", .arg_str = " file virt 0x0 7", .comment = "Convert file offset 0x0 in fd 7 to virtual address" },
+	{ .text = "%aj", .arg_str = " phys virt 0x90000060", .comment = "Print all matching virtual addresses in JSON format" },
+	{ 0 },
+};
+static const RzCmdDescDetail addr_convert_details[] = {
+	{ .name = "Examples", .entries = addr_convert_Examples_detail_entries },
+	{ 0 },
+};
+static const char *addr_convert_from_choices[] = { "virt", "phys", "file", NULL };
+
+static const char *addr_convert_to_choices[] = { "virt", "phys", "file", NULL };
+static const RzCmdDescArg addr_convert_args[] = {
+	{
+		.name = "from",
+		.type = RZ_CMD_ARG_TYPE_CHOICES,
+		.choices.choices = addr_convert_from_choices,
+
+	},
+	{
+		.name = "to",
+		.type = RZ_CMD_ARG_TYPE_CHOICES,
+		.choices.choices = addr_convert_to_choices,
+
+	},
+	{
+		.name = "addr",
+		.type = RZ_CMD_ARG_TYPE_RZNUM,
+		.optional = true,
+
+	},
+	{
+		.name = "fd",
+		.type = RZ_CMD_ARG_TYPE_NUM,
+		.optional = true,
+
+	},
+	{ 0 },
+};
+static const RzCmdDescHelp addr_convert_help = {
+	.summary = "Convert address between virtual, physical (MMU), and file offset types",
+	.description = "Convert an address between virtual (`virt`), hardware/MMU physical (`phys`), and file offset (`file`) address types using the active IO maps. Physical address conversions require the active RzBin plugin/binary to provide physical addresses. Pass `<fd>` to filter conversions to a specific file descriptor.",
+	.details = addr_convert_details,
+	.args = addr_convert_args,
+};
+
 static const RzCmdDescArg phys2virt_args[] = {
 	{
 		.name = "paddr",
@@ -3903,7 +3953,7 @@ static const RzCmdDescArg phys2virt_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp phys2virt_help = {
-	.summary = "Convert physical to virtual address",
+	.summary = "Convert file offset to virtual address (alias for `%a file virt`)",
 	.args = phys2virt_args,
 };
 
@@ -3918,7 +3968,7 @@ static const RzCmdDescArg virt2phys_args[] = {
 	{ 0 },
 };
 static const RzCmdDescHelp virt2phys_help = {
-	.summary = "Virtual to physical address conversion",
+	.summary = "Convert virtual address to file offset (alias for `%a virt file`)",
 	.args = virt2phys_args,
 };
 
@@ -23109,6 +23159,9 @@ RZ_IPI void rzshell_cmddescs_init(RzCore *core) {
 
 	RzCmdDesc *generate_sequence_cd = rz_cmd_desc_argv_new(core->rcmd, cmd_math_cd, "%s", rz_generate_sequence_handler, &generate_sequence_help);
 	rz_warn_if_fail(generate_sequence_cd);
+
+	RzCmdDesc *addr_convert_cd = rz_cmd_desc_argv_state_new(core->rcmd, cmd_math_cd, "%a", RZ_OUTPUT_MODE_STANDARD | RZ_OUTPUT_MODE_JSON | RZ_OUTPUT_MODE_TABLE | RZ_OUTPUT_MODE_QUIET, rz_addr_convert_handler, &addr_convert_help);
+	rz_warn_if_fail(addr_convert_cd);
 
 	RzCmdDesc *phys2virt_cd = rz_cmd_desc_argv_new(core->rcmd, cmd_math_cd, "%P", rz_phys2virt_handler, &phys2virt_help);
 	rz_warn_if_fail(phys2virt_cd);
