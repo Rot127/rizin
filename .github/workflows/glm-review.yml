@@ -67,7 +67,7 @@ jobs:
           ZAI_API_KEY: ${{ secrets.ZAI_API_KEY }}
 
   publish:
-    needs: [screen, infer]
+    needs: [infer]
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     permissions:
