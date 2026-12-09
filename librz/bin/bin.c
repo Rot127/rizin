@@ -1220,6 +1220,7 @@ RZ_API void rz_bin_virtual_file_free(RZ_NULLABLE RzBinVirtualFile *vfile) {
 		rz_buf_free(vfile->buf);
 	}
 	free(vfile->name);
+	free(vfile->path);
 	free(vfile);
 }
 
@@ -1248,6 +1249,7 @@ RZ_API RZ_OWN RzBinVirtualFile *rz_bin_virtual_file_clone(RZ_BORROW RZ_NONNULL R
 		rz_bin_virtual_file_free(clone);
 		return NULL;
 	}
+	clone->path = rz_str_dup(vfile->path);
 	return clone;
 }
 
@@ -1257,6 +1259,7 @@ RZ_API void rz_bin_map_free(RZ_NULLABLE RzBinMap *map) {
 	}
 	free(map->vfile_name);
 	free(map->name);
+	rz_io_phys_addr_fini(&map->phys_addr);
 	free(map);
 }
 
@@ -1276,6 +1279,8 @@ RZ_API RZ_OWN RzBinMap *rz_bin_map_clone(RZ_NONNULL RzBinMap *map) {
 	rz_mem_copy(clone, sizeof(RzBinMap), map, sizeof(RzBinMap));
 	clone->name = rz_str_dup(map->name);
 	clone->vfile_name = map->vfile_name ? rz_str_dup(map->vfile_name) : NULL;
+	clone->phys_addr.meta = NULL;
+	rz_io_phys_addr_copy(&clone->phys_addr, &map->phys_addr);
 	return clone;
 }
 
@@ -1314,6 +1319,7 @@ RZ_API RZ_OWN RzPVector /*<RzBinMap *>*/ *rz_bin_maps_of_file_sections(RZ_NONNUL
 		map->vaddr = sec->vaddr;
 		map->vsize = sec->vsize;
 		map->perm = sec->perm;
+		rz_io_phys_addr_copy(&map->phys_addr, &sec->phys_addr);
 		rz_pvector_push(r, map);
 	}
 hcf:
@@ -1352,6 +1358,7 @@ RZ_API RzPVector /*<RzBinSection *>*/ *rz_bin_sections_of_maps(RzPVector /*<RzBi
 		sec->vaddr = map->vaddr;
 		sec->vsize = map->vsize;
 		sec->perm = map->perm;
+		rz_io_phys_addr_copy(&sec->phys_addr, &map->phys_addr);
 		rz_pvector_push(ret, sec);
 	}
 	return ret;
@@ -1370,6 +1377,7 @@ RZ_API void rz_bin_section_free(RZ_NULLABLE RzBinSection *bs) {
 		return;
 	}
 	free(bs->name);
+	rz_io_phys_addr_fini(&bs->phys_addr);
 	free(bs);
 }
 

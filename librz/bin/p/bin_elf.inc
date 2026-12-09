@@ -624,6 +624,27 @@ static ut32 section_perms_from_flags(ut32 flags) {
 	return r;
 }
 
+static bool elf_has_phys_addrs(ELFOBJ *obj) {
+	if (!obj || obj->ehdr.e_type == ET_CORE || obj->ehdr.e_type == ET_REL || !Elf_(rz_bin_elf_has_segments)(obj)) {
+		return false;
+	}
+	bool has_distinct = false;
+	bool has_nonzero_paddr = false;
+	RzBinElfSegment *iter;
+	rz_bin_elf_foreach_segments(obj, iter) {
+		if (iter->data.p_type != PT_LOAD || !iter->data.p_memsz) {
+			continue;
+		}
+		if (iter->data.p_paddr != 0) {
+			has_nonzero_paddr = true;
+		}
+		if (iter->data.p_paddr != iter->data.p_vaddr) {
+			has_distinct = true;
+		}
+	}
+	return has_distinct && has_nonzero_paddr;
+}
+
 static RzPVector /*<RzBinMap *>*/ *maps_unpatched_obj(void *elf_obj, size_t size) {
 	struct Elf_(rz_bin_elf_obj_t) *obj = elf_obj;
 	if (!obj) {
@@ -636,6 +657,7 @@ static RzPVector /*<RzBinMap *>*/ *maps_unpatched_obj(void *elf_obj, size_t size
 
 	if (Elf_(rz_bin_elf_has_segments)(obj)) {
 		ut64 core_sp = Elf_(rz_bin_elf_get_sp_val)(obj);
+		const bool has_phys = elf_has_phys_addrs(obj);
 		int n = 0;
 
 		RzBinElfSegment *iter;
@@ -654,6 +676,9 @@ static RzPVector /*<RzBinMap *>*/ *maps_unpatched_obj(void *elf_obj, size_t size
 			map->vsize = iter->data.p_memsz;
 			map->vaddr = iter->data.p_vaddr;
 			map->perm = iter->data.p_flags | RZ_PERM_R;
+			if (has_phys) {
+				rz_io_phys_addr_set(&map->phys_addr, iter->data.p_paddr, 0, NULL);
+			}
 
 			// map names specific to core files...
 			if (core_sp && core_sp != UT64_MAX && core_sp >= iter->data.p_vaddr && core_sp < iter->data.p_vaddr + iter->data.p_memsz) {
@@ -922,6 +947,7 @@ static RzPVector /*<RzBinVirtualFile *>*/ *virtual_files(RzBinFile *bf) {
 		}
 		vf->buf = obj->buf_patched;
 		vf->name = rz_str_dup(VFILE_NAME_PATCHED);
+		vf->path = rz_str_dup(bf->file);
 		rz_pvector_push(r, vf);
 	}
 	return r;
@@ -1005,6 +1031,7 @@ static RzPVector /*<RzBinSection *>*/ *sections_obj(ELFOBJ *obj, size_t psize) {
 
 	// program headers is another section
 	ut16 mach = obj->ehdr.e_machine;
+	const bool has_phys = elf_has_phys_addrs(obj);
 
 	size_t n = 0;
 	RzBinElfSegment *iter;
@@ -1020,6 +1047,9 @@ static RzPVector /*<RzBinSection *>*/ *sections_obj(ELFOBJ *obj, size_t psize) {
 		ptr->perm = iter->data.p_flags;
 		ptr->align = iter->data.p_align;
 		ptr->is_segment = true;
+		if (has_phys && iter->data.p_type == PT_LOAD) {
+			rz_io_phys_addr_set(&ptr->phys_addr, iter->data.p_paddr, 0, NULL);
+		}
 
 		switch (iter->data.p_type) {
 		case PT_DYNAMIC:

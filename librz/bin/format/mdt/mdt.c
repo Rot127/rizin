@@ -165,6 +165,17 @@ static void normalize_vaddr_of_elf(ELFOBJ *elf, ut64 base_vaddr) {
 	}
 }
 
+static void mdt_propagate_phys_addr(RZ_NONNULL RzIOPhysAddr *dst, RZ_NONNULL const RzBinMap *part_map, ut64 vaddr) {
+	if (!part_map->phys_addr.is_valid || vaddr == UT64_MAX || vaddr < part_map->vaddr) {
+		return;
+	}
+	ut64 delta = vaddr - part_map->vaddr;
+	if (delta < part_map->vsize && !UT64_ADD_OVFCHK(part_map->phys_addr.addr, delta)) {
+		rz_io_phys_addr_set(dst, part_map->phys_addr.addr + delta,
+			part_map->phys_addr.flags, part_map->phys_addr.meta);
+	}
+}
+
 static bool load_elf_obj_data(RZ_OUT RzBinMdtPart *part, RZ_OWN RzBinElfSegment *segment, RZ_OWN RzBinVirtualFile *vfile, RZ_OWN RzBinMap *map, bool big_endian) {
 	rz_return_val_if_fail(part && segment && vfile && map, false);
 
@@ -214,6 +225,7 @@ static bool load_elf_obj_data(RZ_OUT RzBinMdtPart *part, RZ_OWN RzBinElfSegment 
 		}
 		patched_elf_map->paddr += part->map->paddr;
 		patched_elf_map->name = part_relative_name;
+		mdt_propagate_phys_addr(&patched_elf_map->phys_addr, part->map, patched_elf_map->vaddr);
 	}
 
 	// Symbols
@@ -237,6 +249,9 @@ static bool load_elf_obj_data(RZ_OUT RzBinMdtPart *part, RZ_OWN RzBinElfSegment 
 			RzBinSection *section = rz_pvector_pop(elf_sections);
 			// Fix the name for those. So they can be uniquely identified to which part they belong.
 			prefix_name(&section->name, part->name);
+			if (section->is_segment || section->vsize > 0) {
+				mdt_propagate_phys_addr(&section->phys_addr, part->map, section->vaddr);
+			}
 			rz_pvector_push(part->sections, section);
 		}
 		rz_pvector_free(elf_sections);
@@ -259,7 +274,8 @@ RzBinSection *elf_to_bin_segment(RzBinElfSegment *esegment, const char *name) {
 	RzBinSection *bseg = RZ_NEW0(RzBinSection);
 	rz_return_val_if_fail(bseg, NULL);
 
-	bseg->paddr = esegment->data.p_paddr;
+	bseg->paddr = 0;
+	rz_io_phys_addr_set(&bseg->phys_addr, esegment->data.p_paddr, qcom_p_flags(esegment->data.p_flags), NULL);
 	bseg->size = esegment->data.p_filesz;
 	bseg->vsize = esegment->data.p_memsz;
 	bseg->vaddr = esegment->data.p_vaddr;
@@ -314,6 +330,9 @@ static RzBinMdtPart *segment_to_mdt_part(RzBinElfSegment *segment, size_t part_n
 	vfile->buf = vfile_buffer;
 	vfile->buf_owned = true;
 	vfile->name = strdup(part->name);
+	if (!zero_segment) {
+		vfile->path = rz_str_dup(segment_file_path);
+	}
 
 	map = RZ_NEW0(RzBinMap);
 	if (!map) {
@@ -327,6 +346,7 @@ static RzBinMdtPart *segment_to_mdt_part(RzBinElfSegment *segment, size_t part_n
 	map->perm = segment->data.p_flags & (PF_X | PF_W | PF_R);
 	map->vfile_name = strdup(part->name);
 	map->name = strdup(part->name);
+	rz_io_phys_addr_set(&map->phys_addr, segment->data.p_paddr, qcom_p_flags(segment->data.p_flags), NULL);
 
 	part->paddr = segment->data.p_paddr;
 	part->pflags = segment->data.p_flags;
@@ -457,6 +477,7 @@ RZ_IPI RZ_OWN RzPVector /*<RzBinVirtualFile *>*/ *rz_bin_mdt_virtual_files(RzBin
 			patches->buf = part->obj.elf->buf_patched;
 			patches->buf_owned = false;
 			patches->name = rz_str_dup(part->patches_vfile_name);
+			patches->path = rz_str_dup(part->vfile->path);
 			rz_pvector_push(vfiles, patches);
 		}
 		if (part->relocs_vfile_name) {

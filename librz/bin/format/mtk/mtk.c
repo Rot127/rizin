@@ -267,6 +267,8 @@ RZ_IPI bool mtk_append_maps(RZ_BORROW RZ_NONNULL MtkObj *mtk, ut64 paddr, RZ_BOR
 		return true;
 	}
 
+	const ut64 phys_addr = (ut64)mtk->file_info.load_addr + mtk->file_info.hdr_size;
+
 	// kseg0 map: main code at runtime virtual address
 	RzBinMap *kseg0 = RZ_NEW0(RzBinMap);
 	if (!kseg0) {
@@ -279,6 +281,7 @@ RZ_IPI bool mtk_append_maps(RZ_BORROW RZ_NONNULL MtkObj *mtk, ut64 paddr, RZ_BOR
 	kseg0->vaddr = MTK_MODEM_BADDR;
 	kseg0->vsize = mtk->code_size;
 	kseg0->perm = RZ_PERM_RX;
+	rz_io_phys_addr_set(&kseg0->phys_addr, phys_addr, 0, NULL);
 	rz_pvector_push(ret, kseg0);
 
 	// kuseg map: same code at physical addresses (ERL=1 identity mapping).
@@ -291,9 +294,10 @@ RZ_IPI bool mtk_append_maps(RZ_BORROW RZ_NONNULL MtkObj *mtk, ut64 paddr, RZ_BOR
 	kuseg->vfile_name = name ? rz_str_dup(name) : NULL;
 	kuseg->paddr = paddr;
 	kuseg->psize = mtk->code_size;
-	kuseg->vaddr = (ut64)mtk->file_info.load_addr + mtk->file_info.hdr_size;
+	kuseg->vaddr = phys_addr;
 	kuseg->vsize = mtk->code_size;
 	kuseg->perm = RZ_PERM_RX;
+	rz_io_phys_addr_set(&kuseg->phys_addr, phys_addr, 0, NULL);
 	rz_pvector_push(ret, kuseg);
 
 	return true;
@@ -343,6 +347,8 @@ RZ_IPI RZ_OWN RzPVector /*<RzBinSection *>*/ *mtk_sections(RZ_BORROW RZ_NONNULL 
 			code_section->vsize = mtk->code_size;
 			code_section->vaddr = md1img_baddr(bf);
 			code_section->perm = RZ_PERM_RX;
+			rz_io_phys_addr_set(&code_section->phys_addr,
+				(ut64)mtk->file_info.load_addr + mtk->file_info.hdr_size, 0, NULL);
 			rz_pvector_push(ret, code_section);
 		}
 	}
