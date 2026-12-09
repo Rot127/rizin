@@ -36,21 +36,21 @@ jobs:
         env:
           REVIEW_GITHUB_TOKEN: ${{ github.token }}
 
-  screen:
-    needs: authorize
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    permissions: {}
-    outputs:
-      fingerprint: ${{ steps.screen.outputs.fingerprint }}
-    steps:
-      - id: screen
-        uses: rizinorg/z.ai-code-review-bot@dev
-        with:
-          stage: screen
+  # screen:
+  #   needs: authorize
+  #   runs-on: ubuntu-24.04
+  #   timeout-minutes: 8
+  #   permissions: {}
+  #   outputs:
+  #     fingerprint: ${{ steps.screen.outputs.fingerprint }}
+  #   steps:
+  #     - id: screen
+  #       uses: rizinorg/z.ai-code-review-bot@dev
+  #       with:
+  #         stage: screen
 
   infer:
-    needs: screen
+    needs: authorize
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
